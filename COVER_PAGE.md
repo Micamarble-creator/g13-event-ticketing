@@ -3,13 +3,21 @@
  Team Members (Group 13)
 
 - Meron Zerihun  Beyene – Group Leader
+
 - Goodhead David Ibinabo
+
 - Samuel Korede Goodness
+
 - Afolabi Adedeji Ayomide
+
 - Muojekwu Somto Michael
+
 - Samuel korede goodness
+
 -Ogunbowale Adeniyi Akanni
+
 -AKINPELU AKINTOMIDE DANIEL
+
 ---
 
 ## Project Summary
