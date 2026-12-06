@@ -1,0 +1,11 @@
+{
+  "name": "g13-event-ticketing",
+  "version": "1.0.0",
+  "description": "G-13 Event Ticketing & Booking Platform",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}

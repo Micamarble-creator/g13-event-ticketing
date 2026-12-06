@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>G-13 — Event Ticketing &amp; Booking Platform | Addis Ababa</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <section id="view-landing" class="page-view active-view">
+    <header class="top-bar">
+      <button type="button" class="brand-logo" data-nav="landing">G-13</button>
+    </header>
+
+    <div class="landing-center">
+      <h1>Welcome to G-13</h1>
+      <p class="hero-sub">Your gateway to discovering, organizing, and experiencing events across Addis Ababa.</p>
+      <a href="#get-started" class="cta-link" id="landingGetStartedBtn">Get started</a>
+    </div>
+
+    <div class="about-card">
+      <h2>About Us</h2>
+      <p>
+        G-13 is an innovative event booking and ticketing platform designed to simplify the way events are discovered, organized, and experienced in Addis Ababa. Our platform enables users to explore upcoming events, reserve tickets effortlessly, and stay connected to the city's vibrant event scene.
+      </p>
+      <p>
+        We bring attendees, event organizers, and event staff together through a single digital platform. By streamlining event publishing, ticket management, attendee registration, and venue check-ins, G-13 makes event management more efficient while providing a seamless experience for participants.
+      </p>
+      <p>
+        Whether you're searching for your next event, organizing one of your own, or managing guests at the venue, G-13 provides the tools and support needed to create successful and memorable experiences.
+      </p>
+    </div>
+  </section>
+
+  <div id="roleModal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <button type="button" class="close-x" id="closeRoleModalBtn" aria-label="Close and continue as Attendee">&times;</button>
+      <span class="pill-badge">CHOOSE YOUR WORKSPACE</span>
+      <h2>How are you using G-13 today?</h2>
+      <p class="muted-text">Select your role to open the tailored G-13 experience, or close to browse events as an Attendee.</p>
+
+      <div class="role-grid">
+        <button type="button" class="role-card" data-choose-role="attendee">
+          <strong>Attendee</strong>
+          <span>Browse Addis events, pick tiered seats, pay, manage refunds &amp; waitlists.</span>
+        </button>
+        <button type="button" class="role-card" data-choose-role="publisher">
+          <strong>Publisher (Organizer)</strong>
+          <span>Publish new events, set VIP, center &amp; standard pricing, edit or delete listings.</span>
+        </button>
+        <button type="button" class="role-card" data-choose-role="staff">
+          <strong>Staff</strong>
+          <span>Verify QR codes or Ticket IDs at the gate and prevent duplicate entry.</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="authModal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <button type="button" class="close-x" id="closeAuthModalBtn" aria-label="Close">&times;</button>
+      <div class="auth-tabs">
+        <button type="button" class="tab-btn active" id="tabLoginBtn">Log In</button>
+        <button type="button" class="tab-btn" id="tabSignupBtn">Sign Up</button>
+      </div>
+
+      <label for="authRoleSelect">Select Role</label>
+      <select id="authRoleSelect">
+        <option value="attendee">Attendee</option>
+        <option value="publisher">Publisher (Organizer)</option>
+        <option value="staff">Staff</option>
+      </select>
+
+      <div id="roleDemoHintBox" class="staff-hint"></div>
+
+      <form id="authForm" novalidate>
+        <div id="nameFieldGroup" class="hidden">
+          <label for="authName">Full Name</label>
+          <input type="text" id="authName" placeholder="e.g., Kalkidan Alemu" />
+        </div>
+
+        <label for="authEmail">Email Address</label>
+        <input type="email" id="authEmail" placeholder="e.g., guest@g13.et" />
+
+        <label for="authPassword">Password</label>
+        <input type="password" id="authPassword" placeholder="e.g., guest123" />
+
+        <div id="authErrorBox" class="red-alert hidden">
+          <span id="authErrorText"></span>
+          <button type="button" class="mini-close" id="clearAuthErrorBtn">&times;</button>
+        </div>
+
+        <button type="submit" class="btn btn-pink full-width" id="authSubmitBtn">Log In</button>
+      </form>
+    </div>
+  </div>
+
+  <header id="appHeader" class="top-bar hidden">
+    <div class="header-left">
+      <button type="button" class="brand-logo" id="logoHomeBtn">G-13</button>
+      <span class="role-pill" id="activeRoleBadge">Attendee</span>
+    </div>
+    <div class="top-actions">
+      <button type="button" class="btn btn-outline" id="myTicketsNavBtn">My Tickets (<span id="myTicketCount">0</span>)</button>
+      <div class="notif-wrapper" id="notifWrapper">
+        <button type="button" class="btn btn-outline notif-btn" id="notificationsNavBtn">
+          Notifications <span class="notif-badge hidden" id="notifBadgeCount">0</span>
+        </button>
+        <div class="notif-panel hidden" id="notificationsPanel" role="region" aria-label="Notifications">
+          <div class="notif-panel-header">
+            <strong>Notifications</strong>
+            <button type="button" class="inline-link" id="markAllNotifsReadBtn">Mark all read</button>
+          </div>
+          <div id="notificationsList" class="notif-list"></div>
+        </div>
+      </div>
+      <span class="user-badge hidden" id="loggedUserLabel"></span>
+      <button type="button" class="btn btn-pink" id="openAuthBtn">Sign Up / Log In</button>
+      <button type="button" class="btn btn-outline hidden" id="logoutBtn">Log Out</button>
+    </div>
+  </header>
+
+  <main id="view-attendee-home" class="page-view">
+    <div id="waitlistPriorityBanner" class="priority-banner hidden">
+      <div>
+        <strong id="waitlistPriorityTitle">You are #1 in the waitlist queue!</strong>
+        <p id="waitlistPriorityTimer"></p>
+      </div>
+      <button type="button" class="btn btn-pink" id="claimPrioritySeatBtn">Go to Event</button>
+    </div>
+
+    <section class="section-block">
+      <div class="section-header-row">
+        <div>
+          <span class="pill-badge">TOP PICKS</span>
+          <h2>Trending Events in Addis Ababa</h2>
+        </div>
+        <div class="carousel-arrows">
+          <button type="button" class="arrow-circle" id="carouselLeftBtn" aria-label="Scroll left">&larr;</button>
+          <button type="button" class="arrow-circle" id="carouselRightBtn" aria-label="Scroll right">&rarr;</button>
+        </div>
+      </div>
+      <div class="popular-track" id="popularCarouselTrack"></div>
+    </section>
+
+    <section class="section-block" id="all-events-anchor">
+      <div class="search-sort-bar">
+        <div class="spacer-left">
+          <h2>All Events in Addis Ababa</h2>
+        </div>
+        <div class="controls-right">
+          <input type="search" id="eventSearchInput" placeholder="Search event name or venue..." />
+          <select id="eventSortSelect" aria-label="Sort events">
+            <option value="popular">Sort: Most Selling / Popular</option>
+            <option value="price-asc">Price: Low to High</option>
+            <option value="price-desc">Price: High to Low</option>
+            <option value="date-asc">Date: Soonest First</option>
+            <option value="seats-asc">Availability: Fewest Seats Left</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="notFoundBanner" class="not-found-box hidden">
+        No events found matching your search. Try another event title or Addis Ababa venue.
+      </div>
+
+      <div class="events-grid" id="eventsGrid"></div>
+    </section>
+
+    <footer class="app-footer">
+      <div class="quick-links-vertical">
+        <span class="quick-links-heading">Quick Links</span>
+        <button type="button" class="link-btn" id="footerHomeLink">Home</button>
+        <button type="button" class="link-btn" id="footerEventsLink">Events</button>
+        <button type="button" class="link-btn" id="footerMyTicketsLink">My Tickets</button>
+        <button type="button" class="link-btn" id="footerTermsLink">Terms &amp; Conditions</button>
+      </div>
+      <div class="footer-credit">
+        <p>Made by Group 13</p>
+        <p>Ticketing Platform Capstone Project</p>
+      </div>
+    </footer>
+  </main>
+
+  <main id="view-event-detail" class="page-view">
+    <div class="subpage-nav">
+      <button type="button" class="back-arrow-btn" id="backFromDetailBtn">&larr; Back to Events</button>
+    </div>
+
+    <div id="detailWaitlistBanner" class="priority-banner hidden">
+      <div>
+        <strong id="detailWaitlistTitle">You are #1 in the queue!</strong>
+        <p id="detailWaitlistTimer"></p>
+      </div>
+    </div>
+
+    <div class="detail-layout">
+      <div class="detail-info-card">
+        <span class="pill-badge" id="detailCategory"></span>
+        <h1 id="detailTitle"></h1>
+        <p class="detail-meta" id="detailMeta"></p>
+        <p id="detailDesc"></p>
+
+        <div class="tier-legend">
+          <span><i class="swatch vip"></i> VIP Front Row (<span id="legendVipPrice"></span>)</span>
+          <span><i class="swatch center"></i> Center Row (<span id="legendCenterPrice"></span>)</span>
+          <span><i class="swatch open"></i> Standard (<span id="legendBasePrice"></span>)</span>
+          <span><i class="swatch selected"></i> Selected</span>
+          <span><i class="swatch booked"></i> Sold / Taken</span>
+        </div>
+
+        <div class="stage-bar">STAGE / SCREEN</div>
+        <div class="seat-grid" id="seatMapContainer"></div>
+      </div>
+
+      <aside class="checkout-card">
+        <h3>Booking Summary</h3>
+        <p class="muted-text">Click specific seats on the map, or enter a ticket quantity below to auto-assign open seats.</p>
+
+        <label for="ticketQtyInput">Number of Tickets</label>
+        <input type="number" id="ticketQtyInput" min="0" value="0" />
+
+        <div class="summary-line">
+          <span>Selected Seats:</span>
+          <strong id="summarySeats">None</strong>
+        </div>
+        <div class="summary-line">
+          <span>Total Amount:</span>
+          <strong id="summaryTotal">0 ETB</strong>
+        </div>
+
+        <div class="terms-agree-row">
+          <input type="checkbox" id="agreeTermsCheckbox" />
+          <label for="agreeTermsCheckbox">
+            I agree to the <button type="button" class="inline-link" id="openTermsFromCheckoutBtn">Terms and Conditions</button>
+          </label>
+        </div>
+
+        <div id="bookingAlertBox" class="red-alert hidden">
+          <span id="bookingAlertText"></span>
+          <button type="button" class="mini-close" id="closeBookingAlertBtn">&times;</button>
+        </div>
+
+        <button type="button" class="btn btn-pink full-width" id="confirmPayBtn">Confirm Payment</button>
+        <button type="button" class="btn btn-outline full-width hidden" id="joinWaitlistBtn">Join Priority Waitlist</button>
+
+        <div id="issuedTicketsWrapper" class="hidden">
+          <div class="success-banner" style="margin-top:16px; border-radius:10px;">
+            Paid successfully! Enjoy your event.
+          </div>
+          <div id="issuedTicketsList"></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <main id="view-terms" class="page-view">
+    <div class="subpage-nav">
+      <button type="button" class="back-arrow-btn" id="backFromTermsBtn">&larr; Back</button>
+    </div>
+
+    <div class="terms-document">
+      <span class="pill-badge">G-13 FAIR-PLAY REGULATION</span>
+      <h1>Terms, Conditions, Refunds &amp; Waitlist Policy</h1>
+
+      <h3>1. Seat Locking &amp; Simultaneous Purchases</h3>
+      <p>All seats on G-13 are locked atomically in real time. If multiple attendees click the last remaining seat simultaneously, the first confirmed request secures the seat and others are notified immediately that the seat is already taken.</p>
+
+      <h3>2. Cancellation &amp; Refund Tiers</h3>
+      <ul>
+        <li><strong>7 or more days before the event:</strong> 100% full refund with zero penalty.</li>
+        <li><strong>24 hours to 7 days before the event:</strong> 70% refund (a 30% late-cancellation administrative fine applies).</li>
+        <li><strong>Less than 24 hours before the event:</strong> 0% refund (non-refundable due to final venue lock-in).</li>
+      </ul>
+
+      <h3>3. First-In, First-Out (FIFO) Priority Waitlist</h3>
+      <p>When an event sells out, attendees may join the waitlist. When a ticket holder cancels on time, their seat is released once and offered to the #1 person in queue with a live countdown timer matching the event's refund window tier before passing to the next person in line.</p>
+
+      <h3>4. Single-Use Digital Passes</h3>
+      <p>Each seat purchased receives its own unique Ticket ID and cryptographically signed QR code. Once scanned by G-13 gate staff, the pass cannot be reused.</p>
+    </div>
+  </main>
+
+  <main id="view-my-tickets" class="page-view">
+    <div class="subpage-nav">
+      <button type="button" class="back-arrow-btn" id="backFromTicketsBtn">&larr; Back to Events</button>
+    </div>
+    <h2>My Tickets &amp; Transaction History</h2>
+    <p class="muted-text">View your active passes, cancelled bookings, and issued refunds.</p>
+    <div id="refundNoticeBox" class="info-banner hidden"></div>
+    <div id="myTicketsList" class="tickets-list" style="margin-top:16px;"></div>
+  </main>
+
+  <main id="view-publisher" class="page-view">
+    <div class="publisher-grid">
+      <div class="form-card">
+        <h2 id="pubFormHeading">Publish a New Addis Ababa Event</h2>
+        <div id="pubAlertBox" class="red-alert hidden">
+          <span id="pubAlertText"></span>
+          <button type="button" class="mini-close" id="closePubAlertBtn">&times;</button>
+        </div>
+
+        <form id="publisherEventForm" novalidate>
+          <input type="hidden" id="editEventId" />
+          <label>Event Title *</label>
+          <input type="text" id="pubTitle" required placeholder="e.g., Bole Rooftop Jazz Night" />
+
+          <label>Category *</label>
+          <select id="pubCategory">
+            <option value="Music">Music</option>
+            <option value="Concert">Concert</option>
+            <option value="Cinema">Cinema</option>
+            <option value="Arts">Arts</option>
+            <option value="Culture">Culture</option>
+            <option value="Tech">Tech</option>
+            <option value="Comedy">Comedy</option>
+            <option value="Fashion">Fashion</option>
+          </select>
+
+          <label>Venue in Addis Ababa *</label>
+          <input type="text" id="pubVenue" required value="Bole, Addis Ababa" />
+
+          <label>Event Date &amp; Time *</label>
+          <input type="datetime-local" id="pubDate" required />
+
+          <div class="price-tier-inputs">
+            <div>
+              <label>VIP Front Row (ETB) *</label>
+              <input type="number" id="pubVipPrice" required min="0" value="1500" />
+            </div>
+            <div>
+              <label>Center Row (ETB) *</label>
+              <input type="number" id="pubCenterPrice" required min="0" value="950" />
+            </div>
+            <div>
+              <label>Standard Seat (ETB) *</label>
+              <input type="number" id="pubPrice" required min="0" value="600" />
+            </div>
+          </div>
+
+          <div id="pubSeatsGroup">
+            <label>Total Seats (Custom Capacity) *</label>
+            <input type="number" id="pubSeats" required min="1" value="24" />
+          </div>
+
+          <label>Description *</label>
+          <textarea id="pubDesc" rows="3" required placeholder="Describe the event..."></textarea>
+
+          <button type="submit" class="btn btn-pink full-width" id="pubSubmitBtn">Publish &amp; Share Event</button>
+          <button type="button" class="btn btn-outline full-width hidden" id="pubCancelEditBtn">Cancel Edit</button>
+        </form>
+      </div>
+
+      <div>
+        <h2>Your Published Events</h2>
+        <p class="muted-text">Organizers only view and manage their own events. Every field is required when publishing or updating.</p>
+        <div id="publisherEventsList" class="pub-list" style="margin-top:14px;"></div>
+      </div>
+    </div>
+  </main>
+
+  <main id="view-staff" class="page-view">
+    <div class="staff-scanner-card">
+      <span class="pill-badge">G-13 DOOR VERIFICATION</span>
+      <h2>Scan QR Code or Enter Ticket ID</h2>
+      <p class="muted-text">Enter the Ticket ID (e.g., <code>G13-XXXXXX</code>) or scan the QR payload to validate entry.</p>
+
+      <div class="scanner-input-row">
+        <input type="text" id="staffCodeInput" placeholder="Enter Ticket ID or QR code..." />
+        <button type="button" class="btn btn-pink" id="staffVerifyBtn">Verify Ticket</button>
+      </div>
+
+      <div id="staffResultBanner" class="staff-result hidden">
+        <div>
+          <strong id="staffResultTitle"></strong>
+          <p id="staffResultDetails"></p>
+        </div>
+        <button type="button" class="mini-close" id="closeStaffResultBtn" aria-label="Dismiss">&times;</button>
+      </div>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
