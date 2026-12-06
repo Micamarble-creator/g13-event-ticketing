@@ -14,9 +14,9 @@
 
 - Samuel korede goodness
 
--Ogunbowale Adeniyi Akanni
+- Ogunbowale Adeniyi Akanni
 
--AKINPELU AKINTOMIDE DANIEL
+- Akinpelu Akintomide Daniel
 
 ---
 
