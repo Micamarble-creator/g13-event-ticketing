@@ -88,7 +88,7 @@
 
         <div id="authErrorBox" class="red-alert hidden">
           <span id="authErrorText"></span>
-          <button type="button" class="mini-close" id="clearAuthErrorBtn">&times;</button>
+          <button type="button" class="mini-close" id="clearAuthErrorBtn" aria-label="Dismiss error">&times;</button>
         </div>
 
         <button type="submit" class="btn btn-pink full-width" id="authSubmitBtn">Log In</button>
@@ -150,7 +150,7 @@
           <h2>All Events in Addis Ababa</h2>
         </div>
         <div class="controls-right">
-          <input type="search" id="eventSearchInput" placeholder="Search event name or venue..." />
+          <input type="search" id="eventSearchInput" placeholder="Search event name or venue..." aria-label="Search events" />
           <select id="eventSortSelect" aria-label="Sort events">
             <option value="popular">Sort: Most Selling / Popular</option>
             <option value="price-asc">Price: Low to High</option>
@@ -190,7 +190,7 @@
 
     <div id="detailWaitlistBanner" class="priority-banner hidden">
       <div>
-        <strong id="detailWaitlistTitle">You are #1 in the queue!</strong>
+        <strong id="detailWaitlistTitle">You are #1 in the waitlist queue!</strong>
         <p id="detailWaitlistTimer"></p>
       </div>
     </div>
@@ -239,7 +239,7 @@
 
         <div id="bookingAlertBox" class="red-alert hidden">
           <span id="bookingAlertText"></span>
-          <button type="button" class="mini-close" id="closeBookingAlertBtn">&times;</button>
+          <button type="button" class="mini-close" id="closeBookingAlertBtn" aria-label="Dismiss alert">&times;</button>
         </div>
 
         <button type="button" class="btn btn-pink full-width" id="confirmPayBtn">Confirm Payment</button>
@@ -298,15 +298,15 @@
         <h2 id="pubFormHeading">Publish a New Addis Ababa Event</h2>
         <div id="pubAlertBox" class="red-alert hidden">
           <span id="pubAlertText"></span>
-          <button type="button" class="mini-close" id="closePubAlertBtn">&times;</button>
+          <button type="button" class="mini-close" id="closePubAlertBtn" aria-label="Dismiss error">&times;</button>
         </div>
 
         <form id="publisherEventForm" novalidate>
           <input type="hidden" id="editEventId" />
-          <label>Event Title *</label>
+          <label for="pubTitle">Event Title *</label>
           <input type="text" id="pubTitle" required placeholder="e.g., Bole Rooftop Jazz Night" />
 
-          <label>Category *</label>
+          <label for="pubCategory">Category *</label>
           <select id="pubCategory">
             <option value="Music">Music</option>
             <option value="Concert">Concert</option>
@@ -318,33 +318,33 @@
             <option value="Fashion">Fashion</option>
           </select>
 
-          <label>Venue in Addis Ababa *</label>
+          <label for="pubVenue">Venue in Addis Ababa *</label>
           <input type="text" id="pubVenue" required value="Bole, Addis Ababa" />
 
-          <label>Event Date &amp; Time *</label>
+          <label for="pubDate">Event Date &amp; Time *</label>
           <input type="datetime-local" id="pubDate" required />
 
           <div class="price-tier-inputs">
             <div>
-              <label>VIP Front Row (ETB) *</label>
+              <label for="pubVipPrice">VIP Front Row (ETB) *</label>
               <input type="number" id="pubVipPrice" required min="0" value="1500" />
             </div>
             <div>
-              <label>Center Row (ETB) *</label>
+              <label for="pubCenterPrice">Center Row (ETB) *</label>
               <input type="number" id="pubCenterPrice" required min="0" value="950" />
             </div>
             <div>
-              <label>Standard Seat (ETB) *</label>
+              <label for="pubPrice">Standard Seat (ETB) *</label>
               <input type="number" id="pubPrice" required min="0" value="600" />
             </div>
           </div>
 
           <div id="pubSeatsGroup">
-            <label>Total Seats (Custom Capacity) *</label>
+            <label for="pubSeats">Total Seats (Custom Capacity) *</label>
             <input type="number" id="pubSeats" required min="1" value="24" />
           </div>
 
-          <label>Description *</label>
+          <label for="pubDesc">Description *</label>
           <textarea id="pubDesc" rows="3" required placeholder="Describe the event..."></textarea>
 
           <button type="submit" class="btn btn-pink full-width" id="pubSubmitBtn">Publish &amp; Share Event</button>
@@ -367,6 +367,7 @@
       <p class="muted-text">Enter the Ticket ID (e.g., <code>G13-XXXXXX</code>) or scan the QR payload to validate entry.</p>
 
       <div class="scanner-input-row">
+        <label for="staffCodeInput" class="hidden">Ticket ID or QR Code</label>
         <input type="text" id="staffCodeInput" placeholder="Enter Ticket ID or QR code..." />
         <button type="button" class="btn btn-pink" id="staffVerifyBtn">Verify Ticket</button>
       </div>

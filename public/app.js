@@ -120,7 +120,9 @@ async function syncPublisherBookingNotifications() {
 
   for (const ev of myEvents) {
     try {
-      const res = await fetch(`/api/bookings?eventId=${encodeURIComponent(ev.id)}`);
+      const res = await fetch(
+        `/api/bookings?eventId=${encodeURIComponent(ev.id)}&publisherEmail=${encodeURIComponent(state.user.email)}`
+      );
       if (!res.ok) continue;
       const data = await res.json();
       const allEventBookings = data.bookings || [];
@@ -543,7 +545,11 @@ async function refreshMyTickets() {
     return;
   }
 
-  container.innerHTML = list.map(b => {
+  const nowMs = Date.now();
+  const upcoming = list.filter(b => new Date(b.event_date).getTime() >= nowMs);
+  const past = list.filter(b => new Date(b.event_date).getTime() < nowMs);
+
+  const renderBookingCard = (b) => {
     const scanned = isBookingScanned(b);
     const badgeLabel = scanned ? 'SCANNED / USED' : b.status;
     const badgeClass = b.status === 'CONFIRMED' && !scanned ? 'status-open' : 'status-soldout';
@@ -556,14 +562,33 @@ async function refreshMyTickets() {
           <span class="status-tag ${badgeClass}">${badgeLabel}</span>
         </div>
         <p class="event-venue">
-          Owner: <strong>${b.user_name}</strong> &bull; Seat: <strong>${b.seat_label}</strong> &bull; Paid: ${formatBirr(b.amount_cents)}
+          Date: <strong>${new Date(b.event_date).toLocaleString()}</strong> &bull; Owner: <strong>${b.user_name}</strong> &bull; Seat: <strong>${b.seat_label}</strong> &bull; Paid: ${formatBirr(b.amount_cents)}
           ${b.status === 'CANCELLED' ? ` &bull; Refunded: <strong>${formatBirr(b.refund_cents)}</strong>` : ''}
           ${scanned ? ' &bull; <strong>Already scanned at gate (refund unavailable)</strong>' : ''}
         </p>
         ${canRefund ? `<button type="button" class="btn btn-outline" style="margin-top:8px;" data-cancel-booking="${b.id}">Cancel &amp; Request Refund</button>` : ''}
       </div>
     `;
-  }).join('');
+  };
+
+  const upcomingHtml = upcoming.length
+    ? upcoming.map(renderBookingCard).join('')
+    : '<p class="muted-text">No upcoming bookings.</p>';
+
+  const pastHtml = past.length
+    ? past.map(renderBookingCard).join('')
+    : '<p class="muted-text">No past bookings.</p>';
+
+  container.innerHTML = `
+    <div style="margin-bottom:20px;">
+      <h3>Upcoming / Future Bookings (${upcoming.length})</h3>
+      ${upcomingHtml}
+    </div>
+    <div>
+      <h3>Past Bookings (${past.length})</h3>
+      ${pastHtml}
+    </div>
+  `;
 }
 
 function renderPublisherEvents() {

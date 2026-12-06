@@ -1,638 +1,908 @@
-import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC_DIR = path.join(__dirname, 'public');
-const PORT = process.env.PORT || 3000;
-const HMAC_SECRET = process.env.G13_SECRET || 'g13-addis-cap-secret-2026';
-
-const db = new DatabaseSync(path.join(__dirname, 'g13.db'));
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('attendee', 'publisher', 'staff'))
-  );
-
-  CREATE TABLE IF NOT EXISTS events (
-    id TEXT PRIMARY KEY,
-    publisher_email TEXT NOT NULL,
-    title TEXT NOT NULL,
-    category TEXT NOT NULL,
-    venue TEXT NOT NULL,
-    event_date TEXT NOT NULL,
-    description TEXT NOT NULL,
-    base_price_cents INTEGER NOT NULL,
-    center_price_cents INTEGER NOT NULL,
-    vip_price_cents INTEGER NOT NULL,
-    total_seats INTEGER NOT NULL,
-    published INTEGER NOT NULL DEFAULT 1
-  );
-
-  CREATE TABLE IF NOT EXISTS staff_assignments (
-    event_id TEXT NOT NULL,
-    staff_email TEXT NOT NULL,
-    PRIMARY KEY (event_id, staff_email),
-    FOREIGN KEY(event_id) REFERENCES events(id)
-  );
-
-  CREATE TABLE IF NOT EXISTS seats (
-    id TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL,
-    seat_label TEXT NOT NULL,
-    tier TEXT NOT NULL,
-    price_cents INTEGER NOT NULL,
-    status TEXT NOT NULL DEFAULT 'OPEN' CHECK(status IN ('OPEN', 'BOOKED')),
-    owner_email TEXT,
-    booking_id TEXT,
-    FOREIGN KEY(event_id) REFERENCES events(id)
-  );
-
-  CREATE TABLE IF NOT EXISTS bookings (
-    id TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL,
-    user_email TEXT NOT NULL,
-    user_name TEXT NOT NULL,
-    seat_label TEXT NOT NULL,
-    amount_cents INTEGER NOT NULL,
-    refund_cents INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL DEFAULT 'CONFIRMED' CHECK(status IN ('CONFIRMED', 'CANCELLED')),
-    qr_signature TEXT NOT NULL,
-    scanned INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY(event_id) REFERENCES events(id)
-  );
-
-  CREATE TABLE IF NOT EXISTS waitlist (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id TEXT NOT NULL,
-    user_email TEXT NOT NULL,
-    joined_at INTEGER NOT NULL,
-    offer_expires_at INTEGER,
-    UNIQUE(event_id, user_email)
-  );
-`);
-
-function hashPassword(pw) {
-  return crypto.createHash('sha256').update(pw + HMAC_SECRET).digest('hex');
+:root {
+  --cream-bg: #FAF7F2;
+  --cream-card: #FFFFFF;
+  --cream-soft: #F3ECE1;
+  --ink-dark: #231F20;
+  --ink-muted: #6A6264;
+  --pink-main: #E85D88;
+  --pink-hover: #D44270;
+  --pink-soft: #FDE8EF;
+  --border-soft: #EADFD3;
+  --green-ok: #1B7A43;
+  --green-bg: #E7F7EE;
+  --red-err: #C62828;
+  --red-bg: #FDECEA;
 }
 
-function signTicket(bookingId, eventId, userEmail) {
-  return crypto
-    .createHmac('sha256', HMAC_SECRET)
-    .update(`${bookingId}|${eventId}|${userEmail}`)
-    .digest('hex')
-    .slice(0, 16)
-    .toUpperCase();
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
 
-function isValidStaffEmail(email) {
-  return /^staff([1-9]|10)@g13\.et$/i.test(email.trim());
+body {
+  background-color: var(--cream-bg);
+  color: var(--ink-dark);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  line-height: 1.55;
 }
 
-const rateBuckets = new Map();
-function isRateLimited(key, maxRequests = 40, windowMs = 60_000) {
-  const now = Date.now();
-  const entry = rateBuckets.get(key);
-  if (!entry || now > entry.resetAt) {
-    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > maxRequests;
+.hidden {
+  display: none !important;
 }
 
-function securityHeaders(extra = {}) {
-  return {
-    'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY',
-    'Referrer-Policy': 'no-referrer',
-    ...extra
-  };
+.page-view {
+  display: none;
+  min-height: calc(100vh - 82px);
+  padding: 28px 5%;
 }
 
-function buildSeatLayout(eventId, totalSeats, baseCents, centerCents, vipCents, bookedCount = 0) {
-  const insSeat = db.prepare(
-    'INSERT INTO seats (id, event_id, seat_label, tier, price_cents, status, owner_email, booking_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  );
-  const cols = Math.min(8, Math.max(4, Math.ceil(Math.sqrt(totalSeats))));
-  const totalRows = Math.ceil(totalSeats / cols);
-  let created = 0;
+.page-view.active-view {
+  display: block;
+}
 
-  for (let rIdx = 0; rIdx < totalRows; rIdx++) {
-    const rowLetter = String.fromCharCode(65 + (rIdx % 26)) + (rIdx >= 26 ? Math.floor(rIdx / 26) : '');
-    let tier = 'Standard';
-    let price = baseCents;
-    if (rIdx === 0) {
-      tier = 'VIP Front Row';
-      price = vipCents;
-    } else if (rIdx === 1 && totalRows >= 3) {
-      tier = 'Center Row';
-      price = centerCents;
-    }
+.top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 5%;
+  background: var(--cream-card);
+  border-bottom: 1px solid var(--border-soft);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
 
-    for (let c = 1; c <= cols && created < totalSeats; c++) {
-      const label = `${rowLetter}${c}`;
-      const isBooked = created < bookedCount;
-      insSeat.run(
-        `${eventId}-${label}`,
-        eventId,
-        label,
-        tier,
-        price,
-        isBooked ? 'BOOKED' : 'OPEN',
-        isBooked ? 'seed@g13.et' : null,
-        isBooked ? 'SEED-BK' : null
-      );
-      created++;
-    }
+.header-left, .top-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-logo {
+  background: transparent;
+  border: none;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 900;
+  font-size: 1.65rem;
+  letter-spacing: -0.04em;
+  color: var(--pink-main);
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  text-shadow: 1px 2px 0px var(--pink-soft);
+}
+
+.brand-logo:hover {
+  background: var(--pink-main);
+  color: #FFFFFF;
+  box-shadow: 0 0 0 5px var(--pink-soft), 0 8px 18px rgba(232, 93, 136, 0.3);
+  transform: scale(1.06) rotate(-4deg);
+  text-shadow: none;
+}
+
+.btn {
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-size: 0.95rem;
+}
+
+.btn-pink {
+  background: var(--pink-main);
+  color: #fff;
+}
+
+.btn-pink:hover {
+  background: var(--pink-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(232, 93, 136, 0.28);
+}
+
+.btn-outline {
+  background: var(--cream-card);
+  color: var(--ink-dark);
+  border-color: var(--border-soft);
+}
+
+.btn-outline:hover {
+  background: var(--pink-soft);
+  border-color: var(--pink-main);
+  color: var(--pink-hover);
+}
+
+.btn-danger-outline {
+  background: var(--red-bg);
+  color: var(--red-err);
+  border-color: #F5C2C0;
+}
+
+.btn-danger-outline:hover {
+  background: var(--red-err);
+  color: #FFFFFF;
+}
+
+.full-width {
+  width: 100%;
+  margin-top: 10px;
+}
+
+#view-landing {
+  padding: 0;
+}
+
+.landing-center {
+  max-width: 780px;
+  margin: 96px auto 38px;
+  text-align: center;
+  padding: 0 20px;
+}
+
+.landing-center h1 {
+  font-size: 2.8rem;
+  margin-bottom: 12px;
+  color: var(--ink-dark);
+}
+
+.hero-sub {
+  color: var(--ink-muted);
+  font-size: 1.15rem;
+  margin-bottom: 26px;
+}
+
+.cta-link {
+  display: inline-block;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--pink-main);
+  text-decoration: none;
+  padding: 12px 30px;
+  border-radius: 999px;
+  background: var(--pink-soft);
+  border: 2px solid var(--pink-main);
+  transition: 0.2s ease;
+}
+
+.cta-link:hover {
+  background: var(--pink-main);
+  color: #fff;
+}
+
+.about-card {
+  max-width: 820px;
+  margin: 26px auto 60px;
+  background: var(--cream-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 18px;
+  padding: 34px;
+  box-shadow: 0 8px 24px rgba(35, 31, 32, 0.04);
+}
+
+.about-card h2 {
+  color: var(--pink-main);
+  margin-bottom: 14px;
+}
+
+.about-card p + p {
+  margin-top: 14px;
+}
+
+.pill-badge, .role-pill {
+  display: inline-block;
+  background: var(--pink-soft);
+  color: var(--pink-hover);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+}
+
+.muted-text, .detail-meta {
+  color: var(--ink-muted);
+  font-size: 0.92rem;
+}
+
+.priority-banner {
+  background: var(--pink-soft);
+  border: 2px solid var(--pink-main);
+  color: var(--ink-dark);
+  padding: 16px 20px;
+  border-radius: 14px;
+  margin-bottom: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.global-priority-banner {
+  margin: 18px 5% 0;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(35, 31, 32, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  padding: 20px;
+}
+
+.modal-box {
+  background: var(--cream-card);
+  border-radius: 18px;
+  padding: 30px;
+  width: 100%;
+  max-width: 480px;
+  position: relative;
+  border: 1px solid var(--border-soft);
+}
+
+.close-x {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  background: var(--cream-soft);
+  border: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 1.3rem;
+  cursor: pointer;
+}
+
+.close-x:hover {
+  background: var(--pink-soft);
+  color: var(--pink-hover);
+}
+
+.role-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.role-card {
+  text-align: left;
+  background: var(--cream-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.role-card strong {
+  display: block;
+  font-size: 1.05rem;
+  margin-bottom: 4px;
+}
+
+.role-card span {
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.role-card:hover {
+  background: var(--pink-soft);
+  border-color: var(--pink-main);
+}
+
+label {
+  display: block;
+  font-weight: 600;
+  margin: 12px 0 5px;
+  font-size: 0.9rem;
+}
+
+input, select, textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--cream-bg);
+  font-size: 0.95rem;
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--pink-main);
+  background: #fff;
+}
+
+.auth-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tab-btn {
+  flex: 1;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--cream-bg);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background: var(--pink-main);
+  color: #fff;
+  border-color: var(--pink-main);
+}
+
+.staff-hint {
+  background: var(--cream-soft);
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  margin: 10px 0;
+}
+
+.red-alert {
+  background: var(--red-bg);
+  color: var(--red-err);
+  border: 1px solid #F5C2C0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-top: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.info-banner {
+  background: var(--green-bg);
+  color: var(--green-ok);
+  border: 1px solid #A8DFC0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  margin: 12px 0;
+  font-weight: 600;
+}
+
+.mini-close {
+  background: transparent;
+  border: none;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: inherit;
+  cursor: pointer;
+  padding-left: 10px;
+}
+
+.section-block {
+  margin-bottom: 42px;
+}
+
+.section-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-bottom: 16px;
+}
+
+.carousel-arrows {
+  display: flex;
+  gap: 8px;
+}
+
+.arrow-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--border-soft);
+  background: var(--cream-card);
+  font-size: 1.1rem;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.arrow-circle:hover {
+  background: var(--pink-main);
+  color: #fff;
+  border-color: var(--pink-main);
+}
+
+.popular-track {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  padding-bottom: 8px;
+}
+
+.popular-card {
+  min-width: 280px;
+  max-width: 280px;
+  background: var(--cream-card);
+  border: 2px solid var(--pink-soft);
+  border-radius: 16px;
+  padding: 18px;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.popular-card:hover {
+  border-color: var(--pink-main);
+  background: var(--pink-soft);
+  transform: translateY(-2px);
+}
+
+.search-sort-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.controls-right {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.controls-right input {
+  width: 250px;
+}
+
+.controls-right select {
+  width: 220px;
+}
+
+.events-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 18px;
+}
+
+.event-card {
+  background: var(--cream-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  padding: 20px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: 0.2s ease;
+}
+
+.event-card:hover {
+  background: var(--pink-soft);
+  border-color: var(--pink-main);
+  transform: translateY(-2px);
+}
+
+.event-card h3 {
+  margin: 8px 0 6px;
+  font-size: 1.1rem;
+}
+
+.event-venue {
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.event-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.status-tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.status-soldout {
+  background: var(--red-bg);
+  color: var(--red-err);
+}
+
+.status-low {
+  background: #FFF3CD;
+  color: #856404;
+}
+
+.status-open {
+  background: var(--green-bg);
+  color: var(--green-ok);
+}
+
+.not-found-box {
+  background: var(--cream-card);
+  border: 1px dashed var(--pink-main);
+  padding: 28px;
+  text-align: center;
+  border-radius: 14px;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.subpage-nav {
+  margin-bottom: 18px;
+}
+
+.back-arrow-btn {
+  background: var(--cream-card);
+  border: 1px solid var(--border-soft);
+  padding: 8px 16px;
+  border-radius: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.back-arrow-btn:hover {
+  background: var(--pink-soft);
+  border-color: var(--pink-main);
+}
+
+.detail-layout {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 24px;
+}
+
+@media (max-width: 860px) {
+  .detail-layout, .publisher-grid, .price-tier-inputs {
+    grid-template-columns: 1fr;
   }
 }
 
-function seedDatabase() {
-  const existingEvents = db.prepare('SELECT COUNT(*) AS c FROM events').get().c;
-  if (existingEvents > 0) return;
-
-  const insertUser = db.prepare(
-    'INSERT OR IGNORE INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)'
-  );
-  insertUser.run('Selamawit Tadesse', 'organizer@g13.et', hashPassword('org123'), 'publisher');
-  insertUser.run('Dawit Bekele', 'guest@g13.et', hashPassword('guest123'), 'attendee');
-
-  for (let i = 1; i <= 10; i++) {
-    insertUser.run(`Gate Staff ${i}`, `staff${i}@g13.et`, hashPassword(`staff${i}`), 'staff');
-  }
-
-  const now = Date.now();
-  const day = 24 * 60 * 60 * 1000;
-
-  const seedEvents = [
-    { id: 'EVT-01', title: 'Addis Jazz Nights at Fendika', cat: 'Music', venue: 'Fendika Cultural Center, Kazanchis', offsetDays: 10, base: 80000, center: 110000, vip: 160000, seats: 24, left: 0, desc: 'Live Ethio-jazz fusion with traditional krar and masinko ensembles.' },
-    { id: 'EVT-02', title: 'Millennium Hall Afro-Fusion Fest', cat: 'Concert', venue: 'Millennium Hall, Bole', offsetDays: 14, base: 150000, center: 220000, vip: 350000, seats: 30, left: 0, desc: 'Headlining Ethiopian vocalists and full brass orchestra under one roof.' },
-    { id: 'EVT-03', title: 'Edna Mall IMAX Premiere: Zemene', cat: 'Cinema', venue: 'Century / Edna Cinema, Bole', offsetDays: 5, base: 45000, center: 65000, vip: 95000, seats: 24, left: 0, desc: 'Exclusive red-carpet screening of the historical Addis drama.' },
-    { id: 'EVT-04', title: 'Entoto Sunrise Acoustic Session', cat: 'Music', venue: 'Entoto Park Amphitheater', offsetDays: 12, base: 70000, center: 95000, vip: 140000, seats: 20, left: 0, desc: 'Open-air morning acoustic melodies overlooking Addis Ababa.' },
-    { id: 'EVT-05', title: 'Sheger Comedy Gala: Laugh Addis', cat: 'Comedy', venue: 'National Theatre, Churchill Ave', offsetDays: 9, base: 60000, center: 85000, vip: 130000, seats: 24, left: 0, desc: 'Top stand-up comedians from across Ethiopia in a two-hour showcase.' },
-    { id: 'EVT-06', title: 'Habesha Couture Runway 2026', cat: 'Fashion', venue: 'Skylight Grand Ballroom, Bole', offsetDays: 16, base: 200000, center: 300000, vip: 450000, seats: 24, left: 0, desc: 'Handwoven tilf and modern Ethiopian luxury fashion collections.' },
-    { id: 'EVT-07', title: 'Unity Park Symphony Under Stars', cat: 'Concert', venue: 'Unity Park, Arat Kilo', offsetDays: 8, base: 120000, center: 170000, vip: 250000, seats: 24, left: 5, desc: 'Orchestral arrangements of classic Tizita and Bati compositions.' },
-    { id: 'EVT-08', title: 'Bole Tech & Startup Demo Night', cat: 'Tech', venue: 'Hyatt Regency, Meskel Square', offsetDays: 11, base: 50000, center: 75000, vip: 110000, seats: 24, left: 6, desc: 'Live pitches from Addis Ababa fintech, health, and AI founders.' },
-    { id: 'EVT-09', title: 'Vampire Cinema Midnight Marathon', cat: 'Cinema', venue: 'Gast Cinema, CMC', offsetDays: 6, base: 40000, center: 60000, vip: 90000, seats: 24, left: 7, desc: 'Back-to-back Sci-Fi and fantasy screenings with reclining VIP rows.' },
-    { id: 'EVT-10', title: 'Zoma Museum Contemporary Art Night', cat: 'Arts', venue: 'Zoma Museum, Mekanisa', offsetDays: 15, base: 55000, center: 80000, vip: 120000, seats: 24, left: 8, desc: 'Guided twilight tour of earth architecture, installations, and live poetry.' },
-    { id: 'EVT-11', title: 'African Jazz Village Soul Showcase', cat: 'Music', venue: 'Ghion Hotel, Stadium', offsetDays: 13, base: 90000, center: 130000, vip: 190000, seats: 24, left: 9, desc: 'Soulful saxophone and bass grooves in the historic Ghion gardens.' },
-    { id: 'EVT-12', title: 'Addis Coffee Roasters Championship', cat: 'Culture', venue: 'Friendship Park, Bole', offsetDays: 18, base: 35000, center: 55000, vip: 85000, seats: 24, left: 10, desc: 'Specialty Yirgacheffe & Sidama cupping battles and live Buna ceremony.' },
-    { id: 'EVT-13', title: 'Abrehot Library Book & Film Forum', cat: 'Arts', venue: 'Abrehot Library Auditorium, 4 Kilo', offsetDays: 20, base: 25000, center: 40000, vip: 60000, seats: 24, left: 14, desc: 'Panel discussion with Ethiopian authors followed by short film screenings.' },
-    { id: 'EVT-14', title: 'Kuriftu Resort Lakeside DJ Sunset', cat: 'Music', venue: 'Kuriftu Diplomat Lounge, Bole', offsetDays: 21, base: 110000, center: 150000, vip: 220000, seats: 24, left: 15, desc: 'Afro-house and Ethiopian electronic beats with panoramic city views.' },
-    { id: 'EVT-15', title: 'Hager Fikir Traditional Dance Night', cat: 'Culture', venue: 'Hager Fikir Theatre, Piazza', offsetDays: 19, base: 45000, center: 65000, vip: 100000, seats: 24, left: 16, desc: 'Eskista and regional folk dances performed by veteran stage troupes.' },
-    { id: 'EVT-16', title: 'Meskel Square Indie Cinema Fest', cat: 'Cinema', venue: 'Alem Cinema, Bole Medhanialem', offsetDays: 22, base: 38000, center: 55000, vip: 80000, seats: 24, left: 17, desc: 'Independent East African directors premiere new documentary shorts.' },
-    { id: 'EVT-17', title: 'Sheraton Addis Classical Recital', cat: 'Concert', venue: 'Sheraton Lalibela Ballroom', offsetDays: 25, base: 180000, center: 240000, vip: 340000, seats: 24, left: 18, desc: 'Chamber music evening featuring solo piano and string quartet.' },
-    { id: 'EVT-18', title: 'Piassa Heritage Photography Walk & Talk', cat: 'Arts', venue: 'Taitu Hotel Courtyard, Piazza', offsetDays: 17, base: 30000, center: 45000, vip: 70000, seats: 20, left: 14, desc: 'Archival photo exhibition celebrating a century of Addis architecture.' },
-    { id: 'EVT-19', title: 'Canal+ Ethiopia Sports Watch Gala', cat: 'Entertainment', venue: 'Radisson Blu, Kazanchis', offsetDays: 4, base: 65000, center: 90000, vip: 135000, seats: 24, left: 19, desc: 'Big-screen live sports night with halftime trivia and prizes.' },
-    { id: 'EVT-20', title: 'Yeka Hills Acoustic & Poetry Campfire', cat: 'Music', venue: 'Yeka Eco Lodge, Addis Ababa', offsetDays: 28, base: 50000, center: 70000, vip: 105000, seats: 24, left: 20, desc: 'Spoken word Amharic & English poetry paired with acoustic guitar.' }
-  ];
-
-  const insertEvent = db.prepare(`
-    INSERT INTO events (id, publisher_email, title, category, venue, event_date, description, base_price_cents, center_price_cents, vip_price_cents, total_seats, published)
-    VALUES (?, 'organizer@g13.et', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-  `);
-  const insertAssignment = db.prepare(
-    'INSERT OR IGNORE INTO staff_assignments (event_id, staff_email) VALUES (?, ?)'
-  );
-
-  for (const ev of seedEvents) {
-    const eventDateIso = new Date(now + ev.offsetDays * day).toISOString();
-    insertEvent.run(ev.id, ev.title, ev.cat, ev.venue, eventDateIso, ev.desc, ev.base, ev.center, ev.vip, ev.seats);
-    buildSeatLayout(ev.id, ev.seats, ev.base, ev.center, ev.vip, ev.seats - ev.left);
-    for (let i = 1; i <= 10; i++) {
-      insertAssignment.run(ev.id, `staff${i}@g13.et`);
-    }
-  }
+.detail-info-card, .checkout-card, .form-card, .staff-scanner-card, .terms-document {
+  background: var(--cream-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 18px;
+  padding: 26px;
 }
 
-seedDatabase();
-
-function sendJson(res, status, data) {
-  res.writeHead(status, securityHeaders({ 'Content-Type': 'application/json' }));
-  res.end(JSON.stringify(data));
+.tier-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 16px 0;
+  font-size: 0.85rem;
 }
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let raw = '';
-    req.on('data', chunk => {
-      raw += chunk;
-      if (raw.length > 1_000_000) reject(new Error('Payload too large'));
-    });
-    req.on('end', () => {
-      try {
-        resolve(raw ? JSON.parse(raw) : {});
-      } catch {
-        reject(new Error('Invalid JSON'));
-      }
-    });
-  });
+.swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  vertical-align: middle;
+  margin-right: 4px;
 }
 
-function computeOfferDurationMs(eventIso) {
-  const hoursUntilEvent = (new Date(eventIso).getTime() - Date.now()) / (1000 * 60 * 60);
-  if (hoursUntilEvent >= 168) return 5 * 60 * 1000;
-  if (hoursUntilEvent >= 24) return 3 * 60 * 1000;
-  return 2 * 60 * 1000;
+.swatch.open { background: var(--cream-soft); border: 1px solid #C5B9AC; }
+.swatch.center { background: #E9F3FF; border: 1px solid #8CB8E8; }
+.swatch.vip { background: #FFF0D6; border: 1px solid #E0A84B; }
+.swatch.selected { background: var(--pink-main); }
+.swatch.booked { background: #D8D2D4; }
+
+.stage-bar {
+  text-align: center;
+  background: var(--cream-soft);
+  padding: 8px;
+  border-radius: 8px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  font-size: 0.8rem;
+  margin-bottom: 14px;
 }
 
-function syncWaitlistForEvent(eventId) {
-  const now = Date.now();
-  const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
-  if (!event) return;
-
-  db.prepare('DELETE FROM waitlist WHERE event_id = ? AND offer_expires_at IS NOT NULL AND offer_expires_at <= ?').run(eventId, now);
-
-  const openCount = db.prepare("SELECT COUNT(*) AS c FROM seats WHERE event_id = ? AND status = 'OPEN'").get(eventId).c;
-  if (openCount <= 0) return;
-
-  const first = db.prepare('SELECT * FROM waitlist WHERE event_id = ? ORDER BY joined_at ASC LIMIT 1').get(eventId);
-  if (first && !first.offer_expires_at) {
-    const expiresAt = now + computeOfferDurationMs(event.event_date);
-    db.prepare('UPDATE waitlist SET offer_expires_at = ? WHERE id = ?').run(expiresAt, first.id);
-  }
+.seat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 10px;
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const pathname = url.pathname;
-  const clientIp = req.socket.remoteAddress || 'local';
+.seat-btn {
+  padding: 10px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--cream-soft);
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: 0.15s;
+}
 
-  if (pathname.startsWith('/api/') && isRateLimited(`${clientIp}:${pathname}`)) {
-    return sendJson(res, 429, { error: 'Too many requests. Please slow down and try again.' });
-  }
+.seat-btn.vip-seat {
+  background: #FFF4DF;
+  border-color: #E2B15B;
+}
 
-  if (req.method === 'GET' && pathname === '/health') {
-    return sendJson(res, 200, { ok: true, service: 'G-13 Ticketing API', timestamp: new Date().toISOString() });
-  }
+.seat-btn.center-seat {
+  background: #EDF5FF;
+  border-color: #9CC2EC;
+}
 
-  if (req.method === 'POST' && pathname === '/api/auth/signup') {
-    const { name, email, password, role } = await readBody(req);
-    if (!email || !email.trim()) return sendJson(res, 400, { field: 'email', error: 'Please enter an email address.' });
-    if (!password || !password.trim()) return sendJson(res, 400, { field: 'password', error: 'Please enter a password.' });
+.seat-btn:hover:not(:disabled) {
+  background: var(--pink-soft);
+  border-color: var(--pink-main);
+}
 
-    const cleanEmail = email.trim().toLowerCase();
-    const chosenRole = ['attendee', 'publisher', 'staff'].includes(role) ? role : 'attendee';
+.seat-btn.selected {
+  background: var(--pink-main);
+  color: #fff;
+  border-color: var(--pink-hover);
+}
 
-    if (chosenRole === 'staff') {
-      if (!isValidStaffEmail(cleanEmail)) {
-        return sendJson(res, 403, { field: 'email', error: 'Staff emails must be staff1@g13.et through staff10@g13.et.' });
-      }
-      const expectedPw = cleanEmail.split('@')[0];
-      if (password !== expectedPw) {
-        return sendJson(res, 400, { field: 'password', error: `For ${cleanEmail}, password must be "${expectedPw}".` });
-      }
-    }
+.seat-btn:disabled {
+  background: #E2DCDD;
+  color: #8E8688;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
 
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
-    if (existing) return sendJson(res, 409, { field: 'email', error: 'This account is already made. Please log in instead.' });
+.summary-line {
+  display: flex;
+  justify-content: space-between;
+  margin: 12px 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-soft);
+}
 
-    const displayName = (name && name.trim()) || cleanEmail.split('@')[0];
-    db.prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)').run(
-      displayName, cleanEmail, hashPassword(password), chosenRole
-    );
-    return sendJson(res, 201, { user: { name: displayName, email: cleanEmail, role: chosenRole } });
-  }
+.terms-agree-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+}
 
-  if (req.method === 'POST' && pathname === '/api/auth/login') {
-    const { email, password, expectedRole } = await readBody(req);
-    if (!email || !email.trim()) return sendJson(res, 400, { field: 'email', error: 'Please enter an email address.' });
-    if (!password || !password.trim()) return sendJson(res, 400, { field: 'password', error: 'Please enter a password.' });
+.terms-agree-row input {
+  width: auto;
+}
 
-    const cleanEmail = email.trim().toLowerCase();
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
-    if (!user || user.password_hash !== hashPassword(password)) {
-      return sendJson(res, 401, { field: 'password', error: 'Invalid email or password.' });
-    }
-    if (expectedRole && user.role !== expectedRole) {
-      return sendJson(res, 403, { field: 'email', error: `This email belongs to "${user.role}", not "${expectedRole}".` });
-    }
-    return sendJson(res, 200, { user: { name: user.name, email: user.email, role: user.role } });
-  }
+.inline-link, .link-btn {
+  background: none;
+  border: none;
+  color: var(--pink-main);
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+  text-align: left;
+}
 
-  if (req.method === 'GET' && pathname === '/api/events') {
-    const events = db.prepare('SELECT * FROM events WHERE published = 1').all();
-    const seatStats = db.prepare(`
-      SELECT event_id,
-             COUNT(*) AS total,
-             SUM(CASE WHEN status = 'OPEN' THEN 1 ELSE 0 END) AS seats_left
-      FROM seats GROUP BY event_id
-    `).all();
-    const statMap = new Map(seatStats.map(s => [s.event_id, s]));
+.ticket-receipt {
+  margin-top: 14px;
+  border: 2px dashed var(--pink-main);
+  border-radius: 14px;
+  background: var(--cream-bg);
+}
 
-    const enriched = events.map(ev => {
-      const st = statMap.get(ev.id) || { total: ev.total_seats, seats_left: 0 };
-      return { ...ev, seats_left: st.seats_left, sold_count: st.total - st.seats_left };
-    });
-    return sendJson(res, 200, { events: enriched });
-  }
+.success-banner {
+  background: var(--green-bg);
+  color: var(--green-ok);
+  padding: 10px 14px;
+  font-weight: 700;
+}
 
-  if (req.method === 'GET' && pathname.startsWith('/api/events/')) {
-    const eventId = pathname.split('/')[3];
-    const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
-    if (!event) return sendJson(res, 404, { error: 'Event not found' });
+.ticket-body {
+  padding: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
 
-    syncWaitlistForEvent(eventId);
-    const seats = db.prepare('SELECT id, seat_label, tier, price_cents, status FROM seats WHERE event_id = ?').all(eventId);
-    const waitlist = db.prepare('SELECT user_email, joined_at, offer_expires_at FROM waitlist WHERE event_id = ? ORDER BY joined_at ASC').all(eventId);
-    return sendJson(res, 200, { event, seats, waitlist });
-  }
+.qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex-shrink: 0;
+  width: 124px;
+}
 
-  if (req.method === 'POST' && pathname === '/api/bookings') {
-    const { eventId, userEmail, userName, seatLabels, agreedTerms } = await readBody(req);
-    if (!userEmail) return sendJson(res, 401, { error: 'You must be signed in to complete payment.' });
-    if (!agreedTerms) return sendJson(res, 400, { error: 'You must agree to the Terms and Conditions before paying.' });
-    if (!Array.isArray(seatLabels) || seatLabels.length === 0) {
-      return sendJson(res, 400, { error: 'Select at least one seat or enter a quantity greater than 0.' });
-    }
+.qr-box small {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
 
-    try {
-      db.exec('BEGIN IMMEDIATE TRANSACTION');
-      syncWaitlistForEvent(eventId);
+.staff-scanner-card {
+  max-width: 600px;
+  margin: 20px auto;
+}
 
-      const cleanEmail = userEmail.toLowerCase();
-      const firstInQueue = db.prepare('SELECT * FROM waitlist WHERE event_id = ? ORDER BY joined_at ASC LIMIT 1').get(eventId);
-      if (firstInQueue && firstInQueue.offer_expires_at && firstInQueue.offer_expires_at > Date.now() && firstInQueue.user_email !== cleanEmail) {
-        db.exec('ROLLBACK');
-        return sendJson(res, 409, { error: 'This released seat is currently on a priority timer for the #1 person in the waitlist queue.' });
-      }
+.scanner-input-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
 
-      const seats = [];
-      for (const label of seatLabels) {
-        const seat = db.prepare('SELECT * FROM seats WHERE event_id = ? AND seat_label = ?').get(eventId, label);
-        if (!seat || seat.status !== 'OPEN') {
-          db.exec('ROLLBACK');
-          return sendJson(res, 409, { error: `Seat ${label} is already taken! Another buyer booked it first.` });
-        }
-        seats.push(seat);
-      }
+.staff-result {
+  margin-top: 18px;
+  padding: 16px;
+  border-radius: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
 
-      const ownerDisplay = (userName && userName.trim()) || cleanEmail.split('@')[0];
-      const updateSeat = db.prepare("UPDATE seats SET status = 'BOOKED', owner_email = ?, booking_id = ? WHERE id = ? AND status = 'OPEN'");
-      const insertBooking = db.prepare(`
-        INSERT INTO bookings (id, event_id, user_email, user_name, seat_label, amount_cents, refund_cents, status, qr_signature, scanned, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 0, 'CONFIRMED', ?, 0, ?)
-      `);
+.staff-result.verified {
+  background: var(--green-bg);
+  color: var(--green-ok);
+  border: 1px solid #A8DFC0;
+}
 
-      const issuedBookings = [];
-      const nowIso = new Date().toISOString();
+.staff-result.denied {
+  background: var(--red-bg);
+  color: var(--red-err);
+  border: 1px solid #F5C2C0;
+}
 
-      for (const s of seats) {
-        const ticketId = 'G13-' + crypto.randomBytes(3).toString('hex').toUpperCase();
-        const info = updateSeat.run(cleanEmail, ticketId, s.id);
-        if (info.changes === 0) {
-          db.exec('ROLLBACK');
-          return sendJson(res, 409, { error: 'Seat is already taken!' });
-        }
-        const sig = signTicket(ticketId, eventId, cleanEmail);
-        insertBooking.run(ticketId, eventId, cleanEmail, ownerDisplay, s.seat_label, s.price_cents, sig, nowIso);
-        issuedBookings.push(db.prepare('SELECT * FROM bookings WHERE id = ?').get(ticketId));
-      }
+.publisher-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 24px;
+}
 
-      db.prepare('DELETE FROM waitlist WHERE event_id = ? AND user_email = ?').run(eventId, cleanEmail);
-      syncWaitlistForEvent(eventId);
-      db.exec('COMMIT');
+.price-tier-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
 
-      return sendJson(res, 201, { bookings: issuedBookings });
-    } catch (err) {
-      try { db.exec('ROLLBACK'); } catch {}
-      return sendJson(res, 500, { error: err.message });
-    }
-  }
+.tickets-list, .pub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 
-  if (req.method === 'POST' && pathname === '/api/waitlist') {
-    const { eventId, userEmail } = await readBody(req);
-    if (!userEmail) return sendJson(res, 401, { error: 'Sign in first to join the waitlist.' });
-    const cleanEmail = userEmail.toLowerCase();
-    db.prepare('INSERT OR IGNORE INTO waitlist (event_id, user_email, joined_at) VALUES (?, ?, ?)').run(eventId, cleanEmail, Date.now());
-    syncWaitlistForEvent(eventId);
-    const pos = db.prepare('SELECT COUNT(*) AS p FROM waitlist WHERE event_id = ? AND joined_at <= (SELECT joined_at FROM waitlist WHERE event_id = ? AND user_email = ?)').get(eventId, eventId, cleanEmail).p;
-    return sendJson(res, 200, { message: `Added to FIFO waitlist at position #${pos}.` });
-  }
+.pub-item {
+  background: var(--cream-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  padding: 16px;
+}
 
-  if (req.method === 'GET' && pathname === '/api/bookings') {
-    const eventId = (url.searchParams.get('eventId') || '').trim();
-    if (eventId) {
-      const requesterEmail = (url.searchParams.get('publisherEmail') || '').trim().toLowerCase();
-      const ev = db.prepare('SELECT publisher_email FROM events WHERE id = ?').get(eventId);
-      if (!ev) return sendJson(res, 404, { error: 'Event not found.' });
-      if (!requesterEmail || ev.publisher_email.toLowerCase() !== requesterEmail) {
-        return sendJson(res, 403, { error: 'Organizers can only view bookings for their own events.' });
-      }
-      const rows = db.prepare(`
-        SELECT b.*, e.title AS event_title, e.venue, e.event_date
-        FROM bookings b JOIN events e ON b.event_id = e.id
-        WHERE b.event_id = ?
-        ORDER BY b.created_at DESC
-      `).all(eventId);
-      return sendJson(res, 200, { bookings: rows });
-    }
+.pub-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
 
-    const email = (url.searchParams.get('email') || '').toLowerCase();
-    const rows = db.prepare(`
-      SELECT b.*, e.title AS event_title, e.venue, e.event_date
-      FROM bookings b JOIN events e ON b.event_id = e.id
-      WHERE b.user_email = ?
-      ORDER BY b.created_at DESC
-    `).all(email);
-    return sendJson(res, 200, { bookings: rows });
-  }
+.app-footer {
+  margin-top: 50px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
 
-  if (req.method === 'POST' && pathname === '/api/bookings/cancel') {
-    const { bookingId, userEmail } = await readBody(req);
-    db.exec('BEGIN IMMEDIATE TRANSACTION');
-    try {
-      const booking = db.prepare('SELECT * FROM bookings WHERE id = ? AND user_email = ?').get(bookingId, userEmail.toLowerCase());
-      if (!booking) {
-        db.exec('ROLLBACK');
-        return sendJson(res, 404, { error: 'Booking not found.' });
-      }
-      if (booking.scanned === 1) {
-        db.exec('ROLLBACK');
-        return sendJson(res, 400, { error: 'This ticket has already been scanned at the gate and cannot be refunded.' });
-      }
-      if (booking.status === 'CANCELLED') {
-        db.exec('ROLLBACK');
-        return sendJson(res, 400, { error: 'Booking is already cancelled; seat was already released.' });
-      }
+.quick-links-vertical {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
 
-      const event = db.prepare('SELECT * FROM events WHERE id = ?').get(booking.event_id);
-      const hoursUntilEvent = (new Date(event.event_date).getTime() - Date.now()) / (1000 * 60 * 60);
+.quick-links-heading {
+  font-weight: 700;
+  color: var(--ink-dark);
+}
 
-      let refundPct = 0;
-      let policyNote = 'Less than 24 hours before event: 0% refund (late cancellation penalty).';
-      if (hoursUntilEvent >= 168) {
-        refundPct = 100;
-        policyNote = '7+ days before event: 100% full refund.';
-      } else if (hoursUntilEvent >= 24) {
-        refundPct = 70;
-        policyNote = '24 hours to 7 days before event: 70% refund (30% administrative fee).';
-      }
+.footer-credit p {
+  margin-top: 2px;
+}
 
-      const refundCents = Math.round((booking.amount_cents * refundPct) / 100);
-      db.prepare("UPDATE bookings SET status = 'CANCELLED', refund_cents = ? WHERE id = ?").run(refundCents, bookingId);
-      db.prepare("UPDATE seats SET status = 'OPEN', owner_email = NULL, booking_id = NULL WHERE booking_id = ?").run(bookingId);
-      syncWaitlistForEvent(booking.event_id);
+.notif-wrapper {
+  position: relative;
+}
 
-      db.exec('COMMIT');
-      return sendJson(res, 200, { refundCents, refundPct, policyNote });
-    } catch (err) {
-      try { db.exec('ROLLBACK'); } catch {}
-      return sendJson(res, 500, { error: err.message });
-    }
-  }
+.notif-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 
-  if (req.method === 'POST' && pathname === '/api/publisher/events') {
-    const {
-      id, publisherEmail, title, category, venue, eventDate,
-      description, basePriceBirr, centerPriceBirr, vipPriceBirr, totalSeats
-    } = await readBody(req);
+.notif-badge {
+  background: var(--pink-main);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
 
-    if (!publisherEmail) return sendJson(res, 401, { error: 'Publisher login required.' });
-    if (!title || !String(title).trim()) return sendJson(res, 400, { error: 'Please fill in the Event Title.' });
-    if (!category || !String(category).trim()) return sendJson(res, 400, { error: 'Please select a Category.' });
-    if (!venue || !String(venue).trim()) return sendJson(res, 400, { error: 'Please fill in the Venue.' });
-    if (!eventDate || !String(eventDate).trim()) return sendJson(res, 400, { error: 'Please choose an Event Date & Time.' });
-    if (vipPriceBirr === '' || vipPriceBirr === null || vipPriceBirr === undefined || Number.isNaN(Number(vipPriceBirr)) || Number(vipPriceBirr) < 0) {
-      return sendJson(res, 400, { error: 'Please enter a valid VIP Front Row price.' });
-    }
-    if (centerPriceBirr === '' || centerPriceBirr === null || centerPriceBirr === undefined || Number.isNaN(Number(centerPriceBirr)) || Number(centerPriceBirr) < 0) {
-      return sendJson(res, 400, { error: 'Please enter a valid Center Row price.' });
-    }
-    if (basePriceBirr === '' || basePriceBirr === null || basePriceBirr === undefined || Number.isNaN(Number(basePriceBirr)) || Number(basePriceBirr) < 0) {
-      return sendJson(res, 400, { error: 'Please enter a valid Standard Seat price.' });
-    }
-    if (!description || !String(description).trim()) return sendJson(res, 400, { error: 'Please fill in the Event Description.' });
+.notif-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  width: 340px;
+  max-height: 400px;
+  overflow-y: auto;
+  background: var(--cream-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  box-shadow: 0 12px 28px rgba(35, 31, 32, 0.14);
+  z-index: 40;
+  padding: 14px;
+}
 
-    const baseCents = Math.round(Number(basePriceBirr) * 100);
-    const centerCents = Math.round(Number(centerPriceBirr) * 100);
-    const vipCents = Math.round(Number(vipPriceBirr) * 100);
-    const cleanPub = publisherEmail.toLowerCase();
+.notif-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-soft);
+  margin-bottom: 10px;
+}
 
-    if (id) {
-      const existing = db.prepare('SELECT * FROM events WHERE id = ? AND publisher_email = ?').get(id, cleanPub);
-      if (!existing) return sendJson(res, 403, { error: 'You can only edit your own events.' });
+.notif-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 
-      db.prepare(`
-        UPDATE events
-        SET title = ?, category = ?, venue = ?, event_date = ?, description = ?,
-            base_price_cents = ?, center_price_cents = ?, vip_price_cents = ?
-        WHERE id = ?
-      `).run(String(title).trim(), String(category).trim(), String(venue).trim(), String(eventDate).trim(), String(description).trim(), baseCents, centerCents, vipCents, id);
+.notif-item {
+  background: var(--cream-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 0.88rem;
+}
 
-      db.prepare("UPDATE seats SET price_cents = ? WHERE event_id = ? AND tier = 'Standard' AND status = 'OPEN'").run(baseCents, id);
-      db.prepare("UPDATE seats SET price_cents = ? WHERE event_id = ? AND tier = 'Center Row' AND status = 'OPEN'").run(centerCents, id);
-      db.prepare("UPDATE seats SET price_cents = ? WHERE event_id = ? AND tier = 'VIP Front Row' AND status = 'OPEN'").run(vipCents, id);
-      return sendJson(res, 200, { message: 'Event updated successfully.' });
-    }
+.notif-item.unread {
+  background: var(--pink-soft);
+  border-color: var(--pink-main);
+}
 
-    if (totalSeats === '' || totalSeats === null || totalSeats === undefined || Number.isNaN(Number(totalSeats)) || parseInt(totalSeats, 10) < 1) {
-      return sendJson(res, 400, { error: 'Please enter Total Seats (at least 1).' });
-    }
+.notif-item strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-dark);
+}
 
-    const newId = 'EVT-' + crypto.randomBytes(2).toString('hex').toUpperCase();
-    const seatTotal = parseInt(totalSeats, 10);
+.notif-item p {
+  color: var(--ink-muted);
+  font-size: 0.84rem;
+}
 
-    db.prepare(`
-      INSERT INTO events (id, publisher_email, title, category, venue, event_date, description, base_price_cents, center_price_cents, vip_price_cents, total_seats, published)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-    `).run(newId, cleanPub, String(title).trim(), String(category).trim(), String(venue).trim(), String(eventDate).trim(), String(description).trim(), baseCents, centerCents, vipCents, seatTotal);
+.notif-action-btn {
+  margin-top: 8px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+}
 
-    buildSeatLayout(newId, seatTotal, baseCents, centerCents, vipCents, 0);
-    db.prepare('INSERT OR IGNORE INTO staff_assignments (event_id, staff_email) VALUES (?, ?)').run(newId, 'staff1@g13.et');
-    return sendJson(res, 201, { id: newId, message: 'Event published!' });
-  }
-
-  if (req.method === 'DELETE' && pathname.startsWith('/api/publisher/events/')) {
-    const eventId = pathname.split('/')[4];
-    const publisherEmail = (url.searchParams.get('email') || '').toLowerCase();
-    if (!publisherEmail) return sendJson(res, 401, { error: 'Publisher login required.' });
-
-    const existing = db.prepare('SELECT * FROM events WHERE id = ? AND publisher_email = ?').get(eventId, publisherEmail);
-    if (!existing) return sendJson(res, 403, { error: 'You can only delete your own events.' });
-
-    db.exec('BEGIN IMMEDIATE TRANSACTION');
-    try {
-      db.prepare('DELETE FROM waitlist WHERE event_id = ?').run(eventId);
-      db.prepare('DELETE FROM seats WHERE event_id = ?').run(eventId);
-      db.prepare('DELETE FROM bookings WHERE event_id = ?').run(eventId);
-      db.prepare('DELETE FROM staff_assignments WHERE event_id = ?').run(eventId);
-      db.prepare('DELETE FROM events WHERE id = ?').run(eventId);
-      db.exec('COMMIT');
-      return sendJson(res, 200, { message: 'Event deleted.' });
-    } catch (err) {
-      try { db.exec('ROLLBACK'); } catch {}
-      return sendJson(res, 500, { error: err.message });
-    }
-  }
-
-  if (req.method === 'POST' && pathname === '/api/staff/verify') {
-    const { code, staffEmail } = await readBody(req);
-    if (!staffEmail) return sendJson(res, 401, { error: 'Staff sign-in required.' });
-    const cleanStaff = staffEmail.trim().toLowerCase();
-    if (!isValidStaffEmail(cleanStaff)) {
-      return sendJson(res, 403, { valid: false, status: 'FORBIDDEN', message: 'Unauthorized staff account.' });
-    }
-
-    const raw = (code || '').trim().toUpperCase();
-    const parts = raw.split('|');
-    const bookingId = parts[0];
-    const providedSig = parts[2] || null;
-
-    const booking = db.prepare(`
-      SELECT b.*, e.title AS event_title, e.venue
-      FROM bookings b JOIN events e ON b.event_id = e.id
-      WHERE b.id = ?
-    `).get(bookingId);
-
-    if (!booking || booking.status !== 'CONFIRMED') {
-      return sendJson(res, 404, { valid: false, status: 'INVALID', message: 'Invalid or cancelled ticket ID.' });
-    }
-
-    const assigned = db.prepare('SELECT 1 FROM staff_assignments WHERE event_id = ? AND staff_email = ?').get(booking.event_id, cleanStaff);
-    if (!assigned) {
-      return sendJson(res, 403, { valid: false, status: 'UNASSIGNED', message: 'Staff is not assigned to this event.' });
-    }
-
-    if (providedSig && providedSig !== booking.qr_signature) {
-      return sendJson(res, 403, { valid: false, status: 'FORGED', message: 'Forged QR signature rejected.' });
-    }
-    if (booking.scanned === 1) {
-      return sendJson(res, 409, {
-        valid: false,
-        status: 'ALREADY_SCANNED',
-        message: 'Denied, ticket has already been scanned',
-        booking
-      });
-    }
-
-    db.prepare('UPDATE bookings SET scanned = 1 WHERE id = ?').run(bookingId);
-    return sendJson(res, 200, { valid: true, status: 'VERIFIED', message: 'Verified', booking });
-  }
-
-  let filePath = path.join(PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);
-  if (!filePath.startsWith(PUBLIC_DIR)) return sendJson(res, 403, { error: 'Forbidden' });
-  if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-    const ext = path.extname(filePath);
-    const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript' }[ext] || 'text/plain';
-    res.writeHead(200, securityHeaders({ 'Content-Type': mime }));
-    return fs.createReadStream(filePath).pipe(res);
-  }
-
-  sendJson(res, 404, { error: 'Not found' });
-});
-
-server.listen(PORT, () => {
-  console.log(`G-13 Event Ticketing running at http://localhost:${PORT}`);
-});
+.notif-empty {
+  text-align: center;
+  color: var(--ink-muted);
+  padding: 18px 8px;
+  font-size: 0.88rem;
+}

@@ -38,6 +38,13 @@ db.exec(`
     published INTEGER NOT NULL DEFAULT 1
   );
 
+  CREATE TABLE IF NOT EXISTS staff_assignments (
+    event_id TEXT NOT NULL,
+    staff_email TEXT NOT NULL,
+    PRIMARY KEY (event_id, staff_email),
+    FOREIGN KEY(event_id) REFERENCES events(id)
+  );
+
   CREATE TABLE IF NOT EXISTS seats (
     id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL,
@@ -90,6 +97,27 @@ function signTicket(bookingId, eventId, userEmail) {
 
 function isValidStaffEmail(email) {
   return /^staff([1-9]|10)@g13\.et$/i.test(email.trim());
+}
+
+const rateBuckets = new Map();
+function isRateLimited(key, maxRequests = 120, windowMs = 60_000) {
+  const now = Date.now();
+  const entry = rateBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > maxRequests;
+}
+
+function securityHeaders(extra = {}) {
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    ...extra
+  };
 }
 
 function buildSeatLayout(eventId, totalSeats, baseCents, centerCents, vipCents, bookedCount = 0) {
@@ -154,14 +182,12 @@ function seedDatabase() {
     { id: 'EVT-04', title: 'Entoto Sunrise Acoustic Session', cat: 'Music', venue: 'Entoto Park Amphitheater', offsetDays: 12, base: 70000, center: 95000, vip: 140000, seats: 20, left: 0, desc: 'Open-air morning acoustic melodies overlooking Addis Ababa.' },
     { id: 'EVT-05', title: 'Sheger Comedy Gala: Laugh Addis', cat: 'Comedy', venue: 'National Theatre, Churchill Ave', offsetDays: 9, base: 60000, center: 85000, vip: 130000, seats: 24, left: 0, desc: 'Top stand-up comedians from across Ethiopia in a two-hour showcase.' },
     { id: 'EVT-06', title: 'Habesha Couture Runway 2026', cat: 'Fashion', venue: 'Skylight Grand Ballroom, Bole', offsetDays: 16, base: 200000, center: 300000, vip: 450000, seats: 24, left: 0, desc: 'Handwoven tilf and modern Ethiopian luxury fashion collections.' },
-
     { id: 'EVT-07', title: 'Unity Park Symphony Under Stars', cat: 'Concert', venue: 'Unity Park, Arat Kilo', offsetDays: 8, base: 120000, center: 170000, vip: 250000, seats: 24, left: 5, desc: 'Orchestral arrangements of classic Tizita and Bati compositions.' },
     { id: 'EVT-08', title: 'Bole Tech & Startup Demo Night', cat: 'Tech', venue: 'Hyatt Regency, Meskel Square', offsetDays: 11, base: 50000, center: 75000, vip: 110000, seats: 24, left: 6, desc: 'Live pitches from Addis Ababa fintech, health, and AI founders.' },
     { id: 'EVT-09', title: 'Vampire Cinema Midnight Marathon', cat: 'Cinema', venue: 'Gast Cinema, CMC', offsetDays: 6, base: 40000, center: 60000, vip: 90000, seats: 24, left: 7, desc: 'Back-to-back Sci-Fi and fantasy screenings with reclining VIP rows.' },
     { id: 'EVT-10', title: 'Zoma Museum Contemporary Art Night', cat: 'Arts', venue: 'Zoma Museum, Mekanisa', offsetDays: 15, base: 55000, center: 80000, vip: 120000, seats: 24, left: 8, desc: 'Guided twilight tour of earth architecture, installations, and live poetry.' },
     { id: 'EVT-11', title: 'African Jazz Village Soul Showcase', cat: 'Music', venue: 'Ghion Hotel, Stadium', offsetDays: 13, base: 90000, center: 130000, vip: 190000, seats: 24, left: 9, desc: 'Soulful saxophone and bass grooves in the historic Ghion gardens.' },
     { id: 'EVT-12', title: 'Addis Coffee Roasters Championship', cat: 'Culture', venue: 'Friendship Park, Bole', offsetDays: 18, base: 35000, center: 55000, vip: 85000, seats: 24, left: 10, desc: 'Specialty Yirgacheffe & Sidama cupping battles and live Buna ceremony.' },
-
     { id: 'EVT-13', title: 'Abrehot Library Book & Film Forum', cat: 'Arts', venue: 'Abrehot Library Auditorium, 4 Kilo', offsetDays: 20, base: 25000, center: 40000, vip: 60000, seats: 24, left: 14, desc: 'Panel discussion with Ethiopian authors followed by short film screenings.' },
     { id: 'EVT-14', title: 'Kuriftu Resort Lakeside DJ Sunset', cat: 'Music', venue: 'Kuriftu Diplomat Lounge, Bole', offsetDays: 21, base: 110000, center: 150000, vip: 220000, seats: 24, left: 15, desc: 'Afro-house and Ethiopian electronic beats with panoramic city views.' },
     { id: 'EVT-15', title: 'Hager Fikir Traditional Dance Night', cat: 'Culture', venue: 'Hager Fikir Theatre, Piazza', offsetDays: 19, base: 45000, center: 65000, vip: 100000, seats: 24, left: 16, desc: 'Eskista and regional folk dances performed by veteran stage troupes.' },
@@ -176,29 +202,34 @@ function seedDatabase() {
     INSERT INTO events (id, publisher_email, title, category, venue, event_date, description, base_price_cents, center_price_cents, vip_price_cents, total_seats, published)
     VALUES (?, 'organizer@g13.et', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
+  const insertAssignment = db.prepare(
+    'INSERT OR IGNORE INTO staff_assignments (event_id, staff_email) VALUES (?, ?)'
+  );
 
   for (const ev of seedEvents) {
     const eventDateIso = new Date(now + ev.offsetDays * day).toISOString();
     insertEvent.run(ev.id, ev.title, ev.cat, ev.venue, eventDateIso, ev.desc, ev.base, ev.center, ev.vip, ev.seats);
     buildSeatLayout(ev.id, ev.seats, ev.base, ev.center, ev.vip, ev.seats - ev.left);
+    for (let i = 1; i <= 10; i++) {
+      insertAssignment.run(ev.id, `staff${i}@g13.et`);
+    }
   }
 }
 
 seedDatabase();
 
 function sendJson(res, status, data) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json',
-    'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY'
-  });
+  res.writeHead(status, securityHeaders({ 'Content-Type': 'application/json' }));
   res.end(JSON.stringify(data));
 }
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let raw = '';
-    req.on('data', chunk => (raw += chunk));
+    req.on('data', chunk => {
+      raw += chunk;
+      if (raw.length > 1_000_000) reject(new Error('Payload too large'));
+    });
     req.on('end', () => {
       try {
         resolve(raw ? JSON.parse(raw) : {});
@@ -234,8 +265,13 @@ function syncWaitlistForEvent(eventId) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
+  const clientIp = req.socket.remoteAddress || 'local';
+
+  if (pathname.startsWith('/api/') && isRateLimited(`${clientIp}:${pathname}`)) {
+    return sendJson(res, 429, { error: 'Too many requests. Please slow down and try again.' });
+  }
 
   if (req.method === 'GET' && pathname === '/health') {
     return sendJson(res, 200, { ok: true, service: 'G-13 Ticketing API', timestamp: new Date().toISOString() });
@@ -251,24 +287,16 @@ const server = http.createServer(async (req, res) => {
 
     if (chosenRole === 'staff') {
       if (!isValidStaffEmail(cleanEmail)) {
-        return sendJson(res, 403, {
-          field: 'email',
-          error: 'Staff emails must be staff1@g13.et through staff10@g13.et.'
-        });
+        return sendJson(res, 403, { field: 'email', error: 'Staff emails must be staff1@g13.et through staff10@g13.et.' });
       }
       const expectedPw = cleanEmail.split('@')[0];
       if (password !== expectedPw) {
-        return sendJson(res, 400, {
-          field: 'password',
-          error: `For ${cleanEmail}, password must be "${expectedPw}".`
-        });
+        return sendJson(res, 400, { field: 'password', error: `For ${cleanEmail}, password must be "${expectedPw}".` });
       }
     }
 
     const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
-    if (existing) {
-      return sendJson(res, 409, { field: 'email', error: 'This account is already made. Please log in instead.' });
-    }
+    if (existing) return sendJson(res, 409, { field: 'email', error: 'This account is already made. Please log in instead.' });
 
     const displayName = (name && name.trim()) || cleanEmail.split('@')[0];
     db.prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)').run(
@@ -288,16 +316,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 401, { field: 'password', error: 'Invalid email or password.' });
     }
     if (expectedRole && user.role !== expectedRole) {
-      return sendJson(res, 403, {
-        field: 'email',
-        error: `This email belongs to "${user.role}", not "${expectedRole}".`
-      });
+      return sendJson(res, 403, { field: 'email', error: `This email belongs to "${user.role}", not "${expectedRole}".` });
     }
     return sendJson(res, 200, { user: { name: user.name, email: user.email, role: user.role } });
   }
 
   if (req.method === 'GET' && pathname === '/api/events') {
-    const events = db.prepare('SELECT * FROM events WHERE published = 1').all();
+    const events = db.prepare('SELECT * FROM events WHERE published = 1 ORDER BY rowid ASC').all();
     const seatStats = db.prepare(`
       SELECT event_id,
              COUNT(*) AS total,
@@ -308,11 +333,7 @@ const server = http.createServer(async (req, res) => {
 
     const enriched = events.map(ev => {
       const st = statMap.get(ev.id) || { total: ev.total_seats, seats_left: 0 };
-      return {
-        ...ev,
-        seats_left: st.seats_left,
-        sold_count: st.total - st.seats_left
-      };
+      return { ...ev, seats_left: st.seats_left, sold_count: st.total - st.seats_left };
     });
     return sendJson(res, 200, { events: enriched });
   }
@@ -341,14 +362,10 @@ const server = http.createServer(async (req, res) => {
       syncWaitlistForEvent(eventId);
 
       const cleanEmail = userEmail.toLowerCase();
-      const firstInQueue = db.prepare(
-        'SELECT * FROM waitlist WHERE event_id = ? ORDER BY joined_at ASC LIMIT 1'
-      ).get(eventId);
+      const firstInQueue = db.prepare('SELECT * FROM waitlist WHERE event_id = ? ORDER BY joined_at ASC LIMIT 1').get(eventId);
       if (firstInQueue && firstInQueue.offer_expires_at && firstInQueue.offer_expires_at > Date.now() && firstInQueue.user_email !== cleanEmail) {
         db.exec('ROLLBACK');
-        return sendJson(res, 409, {
-          error: 'This released seat is currently on a priority timer for the #1 person in the waitlist queue.'
-        });
+        return sendJson(res, 409, { error: 'This released seat is currently on a priority timer for the #1 person in the waitlist queue.' });
       }
 
       const seats = [];
@@ -356,17 +373,13 @@ const server = http.createServer(async (req, res) => {
         const seat = db.prepare('SELECT * FROM seats WHERE event_id = ? AND seat_label = ?').get(eventId, label);
         if (!seat || seat.status !== 'OPEN') {
           db.exec('ROLLBACK');
-          return sendJson(res, 409, {
-            error: `Seat ${label} is already taken! Another buyer booked it first.`
-          });
+          return sendJson(res, 409, { error: `Seat ${label} is already taken! Another buyer booked it first.` });
         }
         seats.push(seat);
       }
 
       const ownerDisplay = (userName && userName.trim()) || cleanEmail.split('@')[0];
-      const updateSeat = db.prepare(
-        "UPDATE seats SET status = 'BOOKED', owner_email = ?, booking_id = ? WHERE id = ? AND status = 'OPEN'"
-      );
+      const updateSeat = db.prepare("UPDATE seats SET status = 'BOOKED', owner_email = ?, booking_id = ? WHERE id = ? AND status = 'OPEN'");
       const insertBooking = db.prepare(`
         INSERT INTO bookings (id, event_id, user_email, user_name, seat_label, amount_cents, refund_cents, status, qr_signature, scanned, created_at)
         VALUES (?, ?, ?, ?, ?, ?, 0, 'CONFIRMED', ?, 0, ?)
@@ -402,45 +415,44 @@ const server = http.createServer(async (req, res) => {
     const { eventId, userEmail } = await readBody(req);
     if (!userEmail) return sendJson(res, 401, { error: 'Sign in first to join the waitlist.' });
     const cleanEmail = userEmail.toLowerCase();
-    db.prepare('INSERT OR IGNORE INTO waitlist (event_id, user_email, joined_at) VALUES (?, ?, ?)').run(
-      eventId, cleanEmail, Date.now()
-    );
+    db.prepare('INSERT OR IGNORE INTO waitlist (event_id, user_email, joined_at) VALUES (?, ?, ?)').run(eventId, cleanEmail, Date.now());
     syncWaitlistForEvent(eventId);
-    const pos = db.prepare('SELECT COUNT(*) AS p FROM waitlist WHERE event_id = ? AND joined_at <= (SELECT joined_at FROM waitlist WHERE event_id = ? AND user_email = ?)').get(
-      eventId, eventId, cleanEmail
-    ).p;
+    const pos = db.prepare('SELECT COUNT(*) AS p FROM waitlist WHERE event_id = ? AND joined_at <= (SELECT joined_at FROM waitlist WHERE event_id = ? AND user_email = ?)').get(eventId, eventId, cleanEmail).p;
     return sendJson(res, 200, { message: `Added to FIFO waitlist at position #${pos}.` });
   }
-if (req.method === 'GET' && pathname === '/api/bookings') {
-  const eventId = (url.searchParams.get('eventId') || '').trim();
-  if (eventId) {
-    const requesterEmail = (url.searchParams.get('publisherEmail') || '').trim().toLowerCase();
-    const ev = db.prepare('SELECT publisher_email FROM events WHERE id = ?').get(eventId);
-    if (!ev) return sendJson(res, 404, { error: 'Event not found.' });
-    if (!requesterEmail || ev.publisher_email.toLowerCase() !== requesterEmail) {
-      return sendJson(res, 403, { error: 'Organizers can only view bookings for their own events.' });
+
+  if (req.method === 'GET' && pathname === '/api/bookings') {
+    const eventId = (url.searchParams.get('eventId') || '').trim();
+    if (eventId) {
+      const requesterEmail = (url.searchParams.get('publisherEmail') || '').trim().toLowerCase();
+      const ev = db.prepare('SELECT publisher_email FROM events WHERE id = ?').get(eventId);
+      if (!ev) return sendJson(res, 404, { error: 'Event not found.' });
+      if (!requesterEmail || ev.publisher_email.toLowerCase() !== requesterEmail) {
+        return sendJson(res, 403, { error: 'Organizers can only view bookings for their own events.' });
+      }
+      const rows = db.prepare(`
+        SELECT b.*, e.title AS event_title, e.venue, e.event_date
+        FROM bookings b JOIN events e ON b.event_id = e.id
+        WHERE b.event_id = ?
+        ORDER BY b.created_at DESC
+      `).all(eventId);
+      return sendJson(res, 200, { bookings: rows });
     }
+
+    const email = (url.searchParams.get('email') || '').trim().toLowerCase();
+    if (!email) return sendJson(res, 400, { error: 'Email query parameter is required.' });
     const rows = db.prepare(`
       SELECT b.*, e.title AS event_title, e.venue, e.event_date
       FROM bookings b JOIN events e ON b.event_id = e.id
-      WHERE b.event_id = ?
+      WHERE b.user_email = ?
       ORDER BY b.created_at DESC
-    `).all(eventId);
+    `).all(email);
     return sendJson(res, 200, { bookings: rows });
   }
 
-  const email = (url.searchParams.get('email') || '').toLowerCase();
-  const rows = db.prepare(`
-    SELECT b.*, e.title AS event_title, e.venue, e.event_date
-    FROM bookings b JOIN events e ON b.event_id = e.id
-    WHERE b.user_email = ?
-    ORDER BY b.created_at DESC
-  `).all(email);
-  return sendJson(res, 200, { bookings: rows });
-}
-
   if (req.method === 'POST' && pathname === '/api/bookings/cancel') {
     const { bookingId, userEmail } = await readBody(req);
+    if (!bookingId || !userEmail) return sendJson(res, 400, { error: 'Booking ID and user email are required.' });
     db.exec('BEGIN IMMEDIATE TRANSACTION');
     try {
       const booking = db.prepare('SELECT * FROM bookings WHERE id = ? AND user_email = ?').get(bookingId, userEmail.toLowerCase());
@@ -450,9 +462,7 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
       }
       if (booking.scanned === 1) {
         db.exec('ROLLBACK');
-        return sendJson(res, 400, {
-          error: 'This ticket has already been scanned at the gate and cannot be refunded.'
-        });
+        return sendJson(res, 400, { error: 'This ticket has already been scanned at the gate and cannot be refunded.' });
       }
       if (booking.status === 'CANCELLED') {
         db.exec('ROLLBACK');
@@ -473,7 +483,6 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
       }
 
       const refundCents = Math.round((booking.amount_cents * refundPct) / 100);
-
       db.prepare("UPDATE bookings SET status = 'CANCELLED', refund_cents = ? WHERE id = ?").run(refundCents, bookingId);
       db.prepare("UPDATE seats SET status = 'OPEN', owner_email = NULL, booking_id = NULL WHERE booking_id = ?").run(bookingId);
       syncWaitlistForEvent(booking.event_id);
@@ -511,9 +520,10 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
     const baseCents = Math.round(Number(basePriceBirr) * 100);
     const centerCents = Math.round(Number(centerPriceBirr) * 100);
     const vipCents = Math.round(Number(vipPriceBirr) * 100);
+    const cleanPub = publisherEmail.toLowerCase();
 
     if (id) {
-      const existing = db.prepare('SELECT * FROM events WHERE id = ? AND publisher_email = ?').get(id, publisherEmail.toLowerCase());
+      const existing = db.prepare('SELECT * FROM events WHERE id = ? AND publisher_email = ?').get(id, cleanPub);
       if (!existing) return sendJson(res, 403, { error: 'You can only edit your own events.' });
 
       db.prepare(`
@@ -526,7 +536,6 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
       db.prepare("UPDATE seats SET price_cents = ? WHERE event_id = ? AND tier = 'Standard' AND status = 'OPEN'").run(baseCents, id);
       db.prepare("UPDATE seats SET price_cents = ? WHERE event_id = ? AND tier = 'Center Row' AND status = 'OPEN'").run(centerCents, id);
       db.prepare("UPDATE seats SET price_cents = ? WHERE event_id = ? AND tier = 'VIP Front Row' AND status = 'OPEN'").run(vipCents, id);
-
       return sendJson(res, 200, { message: 'Event updated successfully.' });
     }
 
@@ -540,9 +549,10 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
     db.prepare(`
       INSERT INTO events (id, publisher_email, title, category, venue, event_date, description, base_price_cents, center_price_cents, vip_price_cents, total_seats, published)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-    `).run(newId, publisherEmail.toLowerCase(), String(title).trim(), String(category).trim(), String(venue).trim(), String(eventDate).trim(), String(description).trim(), baseCents, centerCents, vipCents, seatTotal);
+    `).run(newId, cleanPub, String(title).trim(), String(category).trim(), String(venue).trim(), String(eventDate).trim(), String(description).trim(), baseCents, centerCents, vipCents, seatTotal);
 
     buildSeatLayout(newId, seatTotal, baseCents, centerCents, vipCents, 0);
+    db.prepare('INSERT OR IGNORE INTO staff_assignments (event_id, staff_email) VALUES (?, ?)').run(newId, 'staff1@g13.et');
     return sendJson(res, 201, { id: newId, message: 'Event published!' });
   }
 
@@ -559,6 +569,7 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
       db.prepare('DELETE FROM waitlist WHERE event_id = ?').run(eventId);
       db.prepare('DELETE FROM seats WHERE event_id = ?').run(eventId);
       db.prepare('DELETE FROM bookings WHERE event_id = ?').run(eventId);
+      db.prepare('DELETE FROM staff_assignments WHERE event_id = ?').run(eventId);
       db.prepare('DELETE FROM events WHERE id = ?').run(eventId);
       db.exec('COMMIT');
       return sendJson(res, 200, { message: 'Event deleted.' });
@@ -571,6 +582,11 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
   if (req.method === 'POST' && pathname === '/api/staff/verify') {
     const { code, staffEmail } = await readBody(req);
     if (!staffEmail) return sendJson(res, 401, { error: 'Staff sign-in required.' });
+    const cleanStaff = staffEmail.trim().toLowerCase();
+    if (!isValidStaffEmail(cleanStaff)) {
+      return sendJson(res, 403, { valid: false, status: 'FORBIDDEN', message: 'Unauthorized staff account.' });
+    }
+
     const raw = (code || '').trim().toUpperCase();
     const parts = raw.split('|');
     const bookingId = parts[0];
@@ -585,6 +601,12 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
     if (!booking || booking.status !== 'CONFIRMED') {
       return sendJson(res, 404, { valid: false, status: 'INVALID', message: 'Invalid or cancelled ticket ID.' });
     }
+
+    const assigned = db.prepare('SELECT 1 FROM staff_assignments WHERE event_id = ? AND staff_email = ?').get(booking.event_id, cleanStaff);
+    if (!assigned) {
+      return sendJson(res, 403, { valid: false, status: 'UNASSIGNED', message: 'Staff is not assigned to this event.' });
+    }
+
     if (providedSig && providedSig !== booking.qr_signature) {
       return sendJson(res, 403, { valid: false, status: 'FORGED', message: 'Forged QR signature rejected.' });
     }
@@ -598,12 +620,7 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
     }
 
     db.prepare('UPDATE bookings SET scanned = 1 WHERE id = ?').run(bookingId);
-    return sendJson(res, 200, {
-      valid: true,
-      status: 'VERIFIED',
-      message: 'Verified',
-      booking
-    });
+    return sendJson(res, 200, { valid: true, status: 'VERIFIED', message: 'Verified', booking });
   }
 
   let filePath = path.join(PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);
@@ -611,7 +628,7 @@ if (req.method === 'GET' && pathname === '/api/bookings') {
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
     const ext = path.extname(filePath);
     const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript' }[ext] || 'text/plain';
-    res.writeHead(200, { 'Content-Type': mime });
+    res.writeHead(200, securityHeaders({ 'Content-Type': mime }));
     return fs.createReadStream(filePath).pipe(res);
   }
 
