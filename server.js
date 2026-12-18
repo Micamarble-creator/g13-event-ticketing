@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { hashPassword, verifyPassword } from './src/auth/password.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -81,10 +82,6 @@ db.exec(`
     UNIQUE(event_id, user_email)
   );
 `);
-
-function hashPassword(pw) {
-  return crypto.createHash('sha256').update(pw + HMAC_SECRET).digest('hex');
-}
 
 function signTicket(bookingId, eventId, userEmail) {
   return crypto
@@ -312,7 +309,7 @@ const server = http.createServer(async (req, res) => {
 
     const cleanEmail = email.trim().toLowerCase();
     const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
-    if (!user || user.password_hash !== hashPassword(password)) {
+    if (!user || !verifyPassword(password, user.password_hash)) {
       return sendJson(res, 401, { field: 'password', error: 'Invalid email or password.' });
     }
     if (expectedRole && user.role !== expectedRole) {
